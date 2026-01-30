@@ -1,107 +1,77 @@
 """
-Bug reproduction: STRUCT field name 'interval' parsing issue
+Bug reproduction & verification: STRUCT field name 'interval' parsing issue
 
-This script demonstrates the issue where 'interval' is incorrectly
-parsed as INTERVAL keyword when used as a STRUCT field name.
+This script demonstrates the historical bug and the fixed behavior where
+`interval` should be treated as a normal identifier when used as a STRUCT
+field name, while still parsing valid INTERVAL expressions correctly.
 
 Dependencies:
-- parser.py: Contains Parser class with _parse_struct_types and _parse_type methods
-- mysql.py: Contains MySQL dialect-specific parser logic
+- parser.py: Parser class with STRUCT and INTERVAL parsing
+- mysql.py: MySQL dialect-specific parser override example
 """
 
-from parser import Parser, TokenType, Expression, Identifier
+from parser import Parser, StructType, ColumnDef, Identifier, IntervalLiteral
 from mysql import MySQL
 
 
-def demonstrate_bug():
+def simulate_buggy_behavior(sql_fragment: str):
     """
-    Demonstrates the parsing bug with 'interval' field name in STRUCT
+    Simulate the *old* buggy path by intentionally parsing the field name
+    with `parse_interval=True` (not something the fixed parser does).
     """
-    
+    parser = Parser()
+    parser.set_tokens_from_sql(sql_fragment)
+    # Manually emulate the old implementation: call _parse_type() directly
+    try:
+        field_expr = parser._parse_type(parse_interval=True)
+        return field_expr
+    except Exception as exc:  # pragma: no cover - used for demonstration
+        return exc
+
+
+def demonstrate_bug_and_fix():
+    sql = "SELECT CAST(col AS STRUCT<interval: INT>) FROM table"
+    field_fragment = "interval: INT"  # isolate struct field for bug simulation
+
     print("=" * 70)
     print("Bug Reproduction: STRUCT field name 'interval' parsing issue")
     print("=" * 70)
     print()
-    
-    sql = "SELECT CAST(col AS STRUCT<interval: INT>) FROM table"
-    
-    print("Input SQL:")
-    print(f"  {sql}")
+    print("Input SQL:\n  " + sql)
     print()
-    
-    # Create parser instance
+
+    # ---------- BUG simulation (old behavior) ----------
+    print("[BUG SIMULATION] Parsing field name with parse_interval=True...")
+    buggy = simulate_buggy_behavior(field_fragment)
+    print(f"Buggy result: {buggy!r}")
+    print("(Expected bug: field name consumed as INTERVAL expression)")
+    print()
+
+    # ---------- FIXED behavior: struct parsing ----------
     parser = Parser()
-    
-    print("=" * 70)
-    print("Calling Parser._parse_struct_types() method:")
-    print("=" * 70)
+    struct = parser.parse("STRUCT<interval: INT>")
+    print("[FIXED] Parsed STRUCT<interval: INT> ->", struct)
+    if isinstance(struct, StructType):
+        field = struct.fields[0]
+        print("  Field name:", field.name)
+        print("  Field type:", field.kind)
     print()
-    
-    print("Method code:")
-    print("  def _parse_struct_types(self):")
-    print("      this = self._parse_type() or self._parse_id_var()")
-    print("      self._match(TokenType.COLON)")
-    print("      return self._parse_column_def(this)")
+
+    # ---------- Quoted identifier ----------
+    struct_q = parser.parse("STRUCT<`interval`: INT>")
+    print("[FIXED] Parsed STRUCT<`interval`: INT> ->", struct_q)
     print()
-    
-    print("Calling _parse_struct_types()...")
-    try:
-        result = parser._parse_struct_types()
-        print(f"Result: {result}")
-        print(f"Result type: {type(result)}")
-    except Exception as e:
-        print(f"Exception: {e}")
+
+    # ---------- INTERVAL expression still works ----------
+    interval_expr = parser.parse("INTERVAL 1 DAY")
+    print("[CHECK] Parsed INTERVAL 1 DAY ->", interval_expr)
     print()
-    
-    print("=" * 70)
-    print("Calling Parser._parse_type() with default parameters:")
-    print("=" * 70)
-    print()
-    
-    print("Method signature:")
-    print("  def _parse_type(self, parse_interval=True, fallback_to_identifier=False)")
-    print()
-    
-    print("Calling _parse_type() with parse_interval=True (default)...")
-    try:
-        result = parser._parse_type()
-        print(f"Result: {result}")
-        if result:
-            print(f"Result type: {type(result)}")
-    except Exception as e:
-        print(f"Exception: {e}")
-    print()
-    
-    print("=" * 70)
-    print("Calling Parser._parse_interval():")
-    print("=" * 70)
-    print()
-    
-    print("When 'interval' token is encountered, _parse_interval() is called")
-    print("This treats 'interval' as INTERVAL keyword instead of field name")
-    print()
-    
-    try:
-        result = parser._parse_interval()
-        print(f"Result: {result}")
-    except Exception as e:
-        print(f"Exception: {e}")
-    print()
-    
-    print("=" * 70)
-    print("Root Cause:")
-    print("=" * 70)
-    print()
-    print("❌ BUG: _parse_struct_types() calls _parse_type() with default")
-    print("   parameter parse_interval=True")
-    print()
-    print("This causes 'interval' field name to be parsed as INTERVAL keyword")
-    print()
-    print("Expected: STRUCT<interval INT>")
-    print("Got:      STRUCT<INTERVAL (:INT)>")
-    print()
-    print("=" * 70)
+
+    # ---------- MySQL dialect path ----------
+    mysql_parser = MySQL.Parser()
+    mysql_struct = mysql_parser.parse("STRUCT<interval: INT>")
+    print("[DIALECT] MySQL STRUCT<interval: INT> ->", mysql_struct)
 
 
 if __name__ == "__main__":
-    demonstrate_bug() 
+    demonstrate_bug_and_fix()
