@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""
+One-click test runner (cross-platform)
+
+Steps:
+1) Create / reuse virtual environment in .venv
+2) Install dependencies from requirements.txt
+3) Run pytest
+
+Returns exit code 0 on success, non-zero on failure.
+"""
+import os
+import subprocess
+import sys
+import venv
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+VENV_DIR = ROOT / ".venv"
+PYPROJECT_REQ = ROOT / "requirements.txt"
+
+
+def ensure_venv(venv_dir: Path) -> Path:
+    if not venv_dir.exists():
+        print(f"[run_tests] Creating virtual environment at {venv_dir}")
+        venv.create(venv_dir, with_pip=True)
+    else:
+        print(f"[run_tests] Reusing virtual environment at {venv_dir}")
+    # Determine python path inside venv
+    if os.name == "nt":
+        python_path = venv_dir / "Scripts" / "python.exe"
+    else:
+        python_path = venv_dir / "bin" / "python"
+    return python_path
+
+
+def run(cmd, env=None):
+    print(f"[run_tests] Running: {' '.join(cmd)}")
+    return subprocess.call(cmd, env=env)
+
+
+def main() -> int:
+    python_path = ensure_venv(VENV_DIR)
+
+    # Upgrade pip
+    rc = run([str(python_path), "-m", "pip", "install", "--upgrade", "pip"])
+    if rc != 0:
+        return rc
+
+    # Install requirements
+    if PYPROJECT_REQ.exists():
+        rc = run([str(python_path), "-m", "pip", "install", "-r", str(PYPROJECT_REQ)])
+        if rc != 0:
+            return rc
+
+    # Run pytest
+    rc = run([str(python_path), "-m", "pytest", "-q"], env={**os.environ, "PYTHONPATH": str(ROOT)})
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())
