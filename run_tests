@@ -1,0 +1,26 @@
+#!/usr/bin/env python3
+import os
+import sys
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).parent
+VENV = ROOT / ".venv"
+IS_WIN = os.name == "nt"
+PY_BIN = VENV / ("Scripts" if IS_WIN else "bin") / ("python.exe" if IS_WIN else "python")
+
+def main():
+    if not VENV.exists():
+        subprocess.check_call([sys.executable, "-m", "venv", str(VENV)])
+    # Install dependencies
+    subprocess.check_call([str(PY_BIN), "-m", "pip", "install", "-U", "pip", "pytest"])
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(ROOT)
+    # Run pytest
+    subprocess.check_call([str(PY_BIN), "-m", "pytest", "-q"], env=env)
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as e:
+        sys.exit(e.returncode)
