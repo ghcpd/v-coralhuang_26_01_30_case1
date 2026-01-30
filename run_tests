@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""One-click test runner.
+
+- Creates a local virtual environment in `.venv` if missing
+- Installs dependencies from `requirements.txt`
+- Runs the full pytest suite
+
+Exit code is 0 on success, non-zero on failure.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import venv
+from pathlib import Path
+
+
+def _venv_paths(venv_dir: Path) -> tuple[Path, Path]:
+    if os.name == "nt":
+        python = venv_dir / "Scripts" / "python.exe"
+        pip = venv_dir / "Scripts" / "pip.exe"
+    else:
+        python = venv_dir / "bin" / "python"
+        pip = venv_dir / "bin" / "pip"
+    return python, pip
+
+
+def main() -> int:
+    repo_root = Path(__file__).resolve().parent
+    venv_dir = repo_root / ".venv"
+
+    if not venv_dir.exists():
+        print(f"Creating virtual environment at {venv_dir}")
+        venv.EnvBuilder(with_pip=True, clear=False).create(venv_dir)
+
+    python, pip = _venv_paths(venv_dir)
+    if not python.exists() or not pip.exists():
+        print("Virtual environment looks incomplete; recreating...")
+        venv.EnvBuilder(with_pip=True, clear=True).create(venv_dir)
+        python, pip = _venv_paths(venv_dir)
+
+    print("Installing dependencies...")
+    subprocess.check_call([str(python), "-m", "pip", "install", "-U", "pip"])
+    subprocess.check_call([str(pip), "install", "-r", str(repo_root / "requirements.txt")])
+
+    print("Running tests...")
+    return subprocess.call([str(python), "-m", "pytest", "-q"], cwd=str(repo_root))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

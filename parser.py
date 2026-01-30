@@ -6,26 +6,76 @@ Problem: When calling _parse_type() in _parse_struct_types method,
 """
 
 from __future__ import annotations
+
+import re
 import typing as t
+from dataclasses import dataclass
 
-# Simplified type definitions
 class Expression:
-    """Simplified expression base class"""
-    pass
+    """Simplified expression base class."""
 
+
+@dataclass(frozen=True)
 class DataType(Expression):
-    """Data type expression"""
-    pass
+    """Data type expression."""
 
+    name: str
+
+    def __repr__(self) -> str:
+        return self.name
+
+
+@dataclass(frozen=True)
 class Identifier(Expression):
-    """Identifier expression"""
-    def __init__(self, name: str):
-        self.name = name
+    """Identifier expression."""
 
+    name: str
+    quoted: bool = False
+
+    def __repr__(self) -> str:
+        return f"`{self.name}`" if self.quoted else self.name
+
+
+@dataclass(frozen=True)
+class Interval(Expression):
+    """INTERVAL expression."""
+
+    value: str
+    unit: t.Optional[str] = None
+
+    def __repr__(self) -> str:
+        if self.unit:
+            return f"INTERVAL {self.value} {self.unit}"
+        return f"INTERVAL {self.value}"
+
+
+@dataclass(frozen=True)
 class ColumnDef(Expression):
-    """Column definition expression"""
-    def __init__(self, this: Expression):
-        self.this = this
+    """STRUCT field definition: <name: type>."""
+
+    this: Expression
+    kind: t.Optional[DataType] = None
+
+    def __repr__(self) -> str:
+        if self.kind is None:
+            return f"{self.this}"
+        return f"{self.this}: {self.kind}"
+
+
+@dataclass(frozen=True)
+class StructType(Expression):
+    fields: t.Tuple[ColumnDef, ...]
+
+    def __repr__(self) -> str:
+        inner = ", ".join(repr(f) for f in self.fields)
+        return f"STRUCT<{inner}>"
+
+
+@dataclass(frozen=True)
+class Token:
+    token_type: str
+    text: str
+    quoted: bool = False
 
 
 class TokenType:
@@ -33,7 +83,80 @@ class TokenType:
     COLON = "COLON"
     INTERVAL = "INTERVAL"
     INT = "INT"
+    STRUCT = "STRUCT"
+    IDENTIFIER = "IDENTIFIER"
+    STRING = "STRING"
+    LT = "LT"
+    GT = "GT"
+    COMMA = "COMMA"
     # ... other token types
+
+
+_WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def tokenize(sql: str) -> t.List[Token]:
+    tokens: t.List[Token] = []
+    i = 0
+    while i < len(sql):
+        ch = sql[i]
+        if ch.isspace():
+            i += 1
+            continue
+
+        if ch == "<":
+            tokens.append(Token(TokenType.LT, ch))
+            i += 1
+            continue
+        if ch == ">":
+            tokens.append(Token(TokenType.GT, ch))
+            i += 1
+            continue
+        if ch == ":":
+            tokens.append(Token(TokenType.COLON, ch))
+            i += 1
+            continue
+        if ch == ",":
+            tokens.append(Token(TokenType.COMMA, ch))
+            i += 1
+            continue
+
+        if ch == "`":
+            end = sql.find("`", i + 1)
+            if end == -1:
+                raise ValueError("Unterminated backtick identifier")
+            ident = sql[i + 1 : end]
+            tokens.append(Token(TokenType.IDENTIFIER, ident, quoted=True))
+            i = end + 1
+            continue
+
+        if ch == "'":
+            end = sql.find("'", i + 1)
+            if end == -1:
+                raise ValueError("Unterminated string literal")
+            lit = sql[i : end + 1]
+            tokens.append(Token(TokenType.STRING, lit))
+            i = end + 1
+            continue
+
+        m = _WORD_RE.match(sql, i)
+        if m:
+            word = m.group(0)
+            upper = word.upper()
+            if upper == "STRUCT":
+                tokens.append(Token(TokenType.STRUCT, word))
+            elif upper == "INTERVAL":
+                tokens.append(Token(TokenType.INTERVAL, word))
+            elif upper == "INT":
+                tokens.append(Token(TokenType.INT, word))
+            else:
+                tokens.append(Token(TokenType.IDENTIFIER, word))
+            i = m.end()
+            continue
+
+        raise ValueError(f"Unexpected character at {i}: {ch!r}")
+
+    return tokens
 
 
 class Parser:
@@ -46,10 +169,33 @@ class Parser:
     3. _parse_interval: Parse INTERVAL expression
     """
     
-    def __init__(self):
+    def __init__(self, sql: str = ""):
         self._index = 0
-        self._tokens = []
+        self._tokens: t.List[Token] = tokenize(sql) if sql else []
         self.TYPE_TOKENS = {TokenType.INT}
+
+    @classmethod
+    def from_sql(cls, sql: str) -> "Parser":
+        return cls(sql)
+
+    def parse_struct_type(self) -> StructType:
+        if not self._match(TokenType.STRUCT):
+            raise ValueError("Expected STRUCT")
+        if not self._match(TokenType.LT):
+            raise ValueError("Expected <")
+        fields: t.List[ColumnDef] = []
+        fields.append(t.cast(ColumnDef, self._parse_struct_types()))
+        while self._match(TokenType.COMMA):
+            fields.append(t.cast(ColumnDef, self._parse_struct_types()))
+        if not self._match(TokenType.GT):
+            raise ValueError("Expected >")
+        return StructType(tuple(fields))
+
+    def parse_expression(self) -> Expression:
+        expr = self._parse_type(parse_interval=True, fallback_to_identifier=True)
+        if expr is None:
+            raise ValueError("Could not parse expression")
+        return expr
     
     # ========== Core Problem Code ==========
     
@@ -63,9 +209,28 @@ class Parser:
         - When field name is 'interval', it's parsed as INTERVAL keyword
         - Generates incorrect AST: STRUCT<INTERVAL (:INT)> instead of STRUCT<interval INT>
         """
-        this = self._parse_type() or self._parse_id_var()
-        self._match(TokenType.COLON)
-        return self._parse_column_def(this)
+        # STRUCT field names are identifiers (and many dialects allow keywords
+        # here without quoting). We must NOT treat INTERVAL as an interval
+        # expression in this syntactic position.
+        this = self._parse_struct_field_name() or self._parse_id_var()
+        if this is None:
+            return None
+        if not self._match(TokenType.COLON):
+            raise ValueError("Expected ':' after STRUCT field name")
+        data_type = self._parse_types(check_func=True, allow_identifiers=False)
+        if data_type is None:
+            raise ValueError("Expected data type after ':'")
+        return self._parse_column_def(this, t.cast(DataType, data_type))
+
+    def _parse_struct_field_name(self) -> t.Optional[Identifier]:
+        # Allow keyword/type tokens to be used as field names, unquoted.
+        token = self._peek()
+        if token is None:
+            return None
+        if token.token_type in (TokenType.IDENTIFIER, TokenType.INTERVAL, TokenType.INT, TokenType.STRUCT):
+            self._advance()
+            return Identifier(token.text, quoted=bool(token.quoted))
+        return None
     
     def _parse_type(
         self, 
@@ -90,7 +255,7 @@ class Parser:
             self._retreat(index)
         
         if fallback_to_identifier:
-            return self._parse_id_var()
+            return self._parse_id_var_token(allow_keywords=True, allow_types=True)
         
         this = self._parse_column()
         return this and self._parse_column_ops(this)
@@ -105,25 +270,70 @@ class Parser:
         this method is called, treating 'interval' as INTERVAL keyword.
         This generates incorrect structure like INTERVAL (:INT).
         """
-        return None  # Simplified
+        # Only parse INTERVAL as an expression when it is followed by a valid value.
+        # Otherwise allow callers to treat it as an identifier (e.g., column name).
+        token = self._peek()
+        if token is None or token.token_type != TokenType.INTERVAL:
+            return None
+        next_token = self._tokens[self._index + 1] if (self._index + 1) < len(self._tokens) else None
+        if next_token is None or next_token.token_type not in (TokenType.STRING, TokenType.IDENTIFIER):
+            return None
+
+        self._advance()  # consume INTERVAL
+        value_token = self._peek()
+        self._advance()  # consume value
+        unit: t.Optional[str] = None
+        unit_token = self._peek()
+        if unit_token is not None and unit_token.token_type in (TokenType.IDENTIFIER,):
+            unit = unit_token.text
+            self._advance()
+        return Interval(value=value_token.text, unit=unit)
     
     # ========== Helper Methods (Simplified) ==========
     
     def _parse_id_var(self) -> t.Optional[Identifier]:
-        """Parse identifier variable"""
-        pass
+        """Parse identifier variable."""
+        return self._parse_id_var_token(allow_keywords=False, allow_types=False)
+
+    def _parse_id_var_token(self, allow_keywords: bool = False, allow_types: bool = False) -> t.Optional[Identifier]:
+        token = self._peek()
+        if token is None:
+            return None
+
+        if token.token_type == TokenType.IDENTIFIER:
+            self._advance()
+            return Identifier(token.text, quoted=bool(token.quoted))
+
+        if allow_keywords and token.token_type == TokenType.INTERVAL:
+            self._advance()
+            return Identifier(token.text)
+
+        if allow_types and token.token_type in self.TYPE_TOKENS:
+            self._advance()
+            return Identifier(token.text)
+
+        return None
     
-    def _parse_column_def(self, this: Expression) -> ColumnDef:
+    def _parse_column_def(self, this: Expression, kind: t.Optional[DataType] = None) -> ColumnDef:
         """Parse column definition"""
-        return ColumnDef(this)
+        return ColumnDef(this=this, kind=kind)
     
     def _parse_types(self, check_func: bool = False, allow_identifiers: bool = True) -> t.Optional[DataType]:
         """Parse types"""
-        pass
+        token = self._peek()
+        if token is None:
+            return None
+        if token.token_type in self.TYPE_TOKENS:
+            self._advance()
+            return DataType(token.text.upper())
+        if allow_identifiers and token.token_type == TokenType.IDENTIFIER:
+            self._advance()
+            return DataType(token.text)
+        return None
     
     def _parse_column(self) -> t.Optional[Expression]:
         """Parse column"""
-        pass
+        return self._parse_id_var_token(allow_keywords=True, allow_types=False)
     
     def _parse_column_ops(self, this: Expression) -> Expression:
         """Parse column operations (e.g., [index], .field, etc.)"""
@@ -131,15 +341,32 @@ class Parser:
     
     def _match(self, token_type: str) -> bool:
         """Match and consume token"""
-        return False
+        token = self._peek()
+        if token is None or token.token_type != token_type:
+            return False
+        self._advance()
+        return True
     
     def _match_set(self, token_set: set, advance: bool = True) -> bool:
         """Match token set"""
-        return False
+        token = self._peek()
+        if token is None or token.token_type not in token_set:
+            return False
+        if advance:
+            self._advance()
+        return True
     
     def _retreat(self, index: int):
         """Retreat to specified position"""
-        pass
+        self._index = index
+
+    def _peek(self) -> t.Optional[Token]:
+        if self._index >= len(self._tokens):
+            return None
+        return self._tokens[self._index]
+
+    def _advance(self) -> None:
+        self._index += 1
 
 
 # ========== Problem Summary ==========
