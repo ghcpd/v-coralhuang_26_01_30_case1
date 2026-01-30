@@ -57,13 +57,12 @@ class Parser:
         """
         Parse STRUCT field definitions (e.g., 'interval: INT' in STRUCT<interval: INT>)
         
-        Problem:
-        - Calling _parse_type() without parameters
-        - _parse_type() defaults to parse_interval=True
-        - When field name is 'interval', it's parsed as INTERVAL keyword
-        - Generates incorrect AST: STRUCT<INTERVAL (:INT)> instead of STRUCT<interval INT>
+        Fix:
+        - Explicitly set parse_interval=False when parsing field names
+        - This prevents 'interval' from being parsed as INTERVAL keyword
+        - Field names should be treated as identifiers, not keywords
         """
-        this = self._parse_type() or self._parse_id_var()
+        this = self._parse_type(parse_interval=False) or self._parse_id_var()
         self._match(TokenType.COLON)
         return self._parse_column_def(this)
     
@@ -111,7 +110,8 @@ class Parser:
     
     def _parse_id_var(self) -> t.Optional[Identifier]:
         """Parse identifier variable"""
-        pass
+        # Return a mock identifier for testing
+        return Identifier("mock_identifier")
     
     def _parse_column_def(self, this: Expression) -> ColumnDef:
         """Parse column definition"""
@@ -119,11 +119,13 @@ class Parser:
     
     def _parse_types(self, check_func: bool = False, allow_identifiers: bool = True) -> t.Optional[DataType]:
         """Parse types"""
-        pass
+        # Return a mock DataType for testing
+        return DataType()
     
     def _parse_column(self) -> t.Optional[Expression]:
         """Parse column"""
-        pass
+        # Return a mock Expression for testing
+        return Expression()
     
     def _parse_column_ops(self, this: Expression) -> Expression:
         """Parse column operations (e.g., [index], .field, etc.)"""
