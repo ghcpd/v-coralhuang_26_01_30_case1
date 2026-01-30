@@ -9,8 +9,7 @@ Dependencies:
 - mysql.py: Contains MySQL dialect-specific parser logic
 """
 
-from parser import Parser, TokenType, Expression, Identifier
-from mysql import MySQL
+from parser import Parser
 
 
 def demonstrate_bug():
@@ -33,20 +32,23 @@ def demonstrate_bug():
     parser = Parser()
     
     print("=" * 70)
-    print("Calling Parser._parse_struct_types() method:")
+    print("Calling Parser.parse_struct_type() method:")
     print("=" * 70)
     print()
     
     print("Method code:")
-    print("  def _parse_struct_types(self):")
-    print("      this = self._parse_type() or self._parse_id_var()")
-    print("      self._match(TokenType.COLON)")
-    print("      return self._parse_column_def(this)")
+    print("  def parse_struct_type(self, sql):")
+    print("      self._reset(sql)")
+    print("      self._expect(TokenType.STRUCT)")
+    print("      self._expect(TokenType.LT)")
+    print("      fields = [self._parse_struct_types()]")
+    print("      self._expect(TokenType.GT)")
+    print("      return fields")
     print()
     
-    print("Calling _parse_struct_types()...")
+    print("Calling parse_struct_type()...")
     try:
-        result = parser._parse_struct_types()
+        result = parser.parse_struct_type("STRUCT<interval: INT>")
         print(f"Result: {result}")
         print(f"Result type: {type(result)}")
     except Exception as e:
@@ -64,6 +66,7 @@ def demonstrate_bug():
     
     print("Calling _parse_type() with parse_interval=True (default)...")
     try:
+        parser._reset("INTERVAL '1' DAY")
         result = parser._parse_type()
         print(f"Result: {result}")
         if result:
@@ -82,7 +85,7 @@ def demonstrate_bug():
     print()
     
     try:
-        result = parser._parse_interval()
+        result = parser.parse_interval_expression("INTERVAL '1' DAY")
         print(f"Result: {result}")
     except Exception as e:
         print(f"Exception: {e}")

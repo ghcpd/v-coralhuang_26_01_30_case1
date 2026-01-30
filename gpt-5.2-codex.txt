@@ -1,0 +1,195 @@
+User: Prompt: STRUCT field name `interval` parsing anomaly — analysis, fix, and validation
+
+You are given the following input files:
+
+* `parser.py`: contains the STRUCT field parsing logic and the parsing paths related to `interval`
+* `mysql.py`: shows how a dialect overrides parsing methods from the base parser
+* `reproduce_bug.py`: an executable script that reproduces the bug
+
+---
+
+Background
+
+In the current implementation, parsing SQL of the following form produces incorrect behavior:
+
+```
+STRUCT<interval: INT>
+```
+
+In certain contexts, `interval` is not treated as a regular field name, but instead triggers a keyword-related parsing path, resulting in output that does not match expectations.
+
+`reproduce_bug.py` demonstrates how the issue manifests at runtime and shows the expected output format.
+
+---
+
+Task objectives
+
+Your tasks are:
+
+1. Analyze the cause of the parsing anomaly
+
+   * Understand the syntactic context in which STRUCT field names are parsed
+   * Explain why `interval` is incorrectly handled in this position
+   * Pay attention to the interaction between the base parser logic and dialect-specific overrides
+
+2. Fix the issue without breaking existing semantics
+
+   * After the fix, `interval` should be treated as a normal identifier when used as a STRUCT field name
+   * At the same time, ensure that:
+
+     * Valid `INTERVAL` expressions continue to parse correctly
+     * Parsing behavior remains consistent and predictable across dialects
+
+3. Validate correctness and robustness
+
+   * The fix should result in correct output when running the reproduction script
+   * The fix should not introduce new errors or regressions
+
+---
+
+Automated validation requirements
+
+To ensure the issue is resolved correctly and stably, automated validation must be added:
+
+1. New test cases
+
+   * Cover the case where `interval` is used as a STRUCT field name
+   * Cover both quoted and unquoted forms
+   * Cover normal usage of `INTERVAL` as a keyword
+   * Cover at least one non-default dialect parsing path
+
+2. Executable tests
+
+   * Use a standard Python testing framework such as pytest or unittest
+   * Tests must be runnable in a clean environment without manual intervention
+
+---
+
+One-click test script
+
+Provide a one-click test script named `run_tests` to quickly verify overall behavior:
+
+* The script must run on multiple operating systems (Windows, macOS, Linux)
+* The script should perform:
+
+  1. Environment setup (such as virtual environment creation and dependency installation)
+  2. Execution of all automated tests
+* The script must return a success exit code if all tests pass, and a failure code otherwise
+
+---
+
+Documentation
+
+Provide a `README.md` that briefly explains:
+
+* The observed issue and how to reproduce it
+* How to run the reproduction script
+* How to run the one-click test script
+* Basic environment and dependency requirements
+
+---
+
+Delivery expectations
+
+The final delivery should include:
+
+* Fixed code
+* Automated tests covering the issue
+* A directly runnable one-click test script
+* A concise but complete README
+
+The key expectation is that the solution demonstrates a correct understanding of parsing context, dialect extension mechanisms, and method overriding behavior.
+
+
+GitHub Copilot: Read [](file:///c%3A/Bug_Bash/26_01_30/gpt-5.2-codex)
+
+Read [](file:///c%3A/Bug_Bash/26_01_30/gpt-5.2-codex/parser.py)
+
+Read [](file:///c%3A/Bug_Bash/26_01_30/gpt-5.2-codex/mysql.py)
+
+Read [](file:///c%3A/Bug_Bash/26_01_30/gpt-5.2-codex/reproduce_bug.py)
+
+Using "Apply Patch"
+
+
+```
+
+```
+
+
+Using "Apply Patch"
+
+
+```
+
+```
+
+
+Using "Apply Patch"
+
+
+```
+
+```
+
+
+Created [](file:///c%3A/Bug_Bash/26_01_30/gpt-5.2-codex/tests/test_struct_interval.py)
+
+Created [](file:///c%3A/Bug_Bash/26_01_30/gpt-5.2-codex/run_tests)
+
+Created [](file:///c%3A/Bug_Bash/26_01_30/gpt-5.2-codex/README.md)
+
+Summary:
+- Root cause: `_parse_struct_types` called `_parse_type` with `parse_interval=True`, so `interval` was interpreted as the `INTERVAL` keyword in STRUCT field-name position, including through dialect overrides. The fix adds a STRUCT field-name parsing path that disables interval parsing and allows keyword identifiers in that context.
+- Fix: STRUCT field names now use `_parse_type(parse_interval=False, fallback_to_identifier=True)` with keyword-safe identifier parsing, while `INTERVAL` expressions still parse normally.
+- Validation: Added pytest coverage (quoted/unquoted field names, interval expression, MySQL override) and a cross-platform run_tests script.
+
+Files changed/added:
+- parser.py
+- mysql.py
+- reproduce_bug.py
+- test_struct_interval.py
+- run_tests
+- README.md
+
+Tests:
+- Not run here. Use the one-click script: run_tests.
+
+Made changes.
+
+User: ur tests fail
+
+GitHub Copilot: Checked background terminal output
+
+Got last terminal command
+
+Using "Apply Patch"
+
+
+```
+
+```
+
+
+Using "Apply Patch"
+
+
+```
+
+```
+
+
+Ran terminal command: python run_tests
+
+All tests are now passing.
+
+Changes applied:
+- Fixed `_parse_type` to return parsed data types so STRUCT field types consume tokens correctly.
+- Updated MySQL override to use `_match_set(..., advance=False)`.
+
+Test run:
+- `python run_tests` ✅ 4 passed
+
+If you want, I can also run the reproduction script.
+
+Made changes.
